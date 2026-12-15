@@ -1,0 +1,20 @@
+name: Isolated inbox candidate
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['mail-worker/**', 'scripts/**', 'doc/inbox-integration/**', '.github/workflows/inbox-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  local-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-customizations.mjs
+      - run: corepack enable && pnpm --dir mail-worker install --frozen-lockfile --ignore-scripts
+      - run: node scripts/validate-inbox-candidate.mjs
