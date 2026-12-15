@@ -18,7 +18,7 @@ const fail = (status, code) => reply(status, {error:code});
 function config(env) {
   if (!integer(env.INBOX_HEADERS_ACCOUNT_ID) || Number(env.INBOX_HEADERS_ACCOUNT_ID) < 1 ||
       !integer(env.INBOX_HEADERS_MIN_AFTER) || !/^[a-f0-9]{64}$/.test(env.INBOX_HEADERS_SECRET || '') ||
-      typeof env.INBOX_HEADERS_MAILBOX !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(env.INBOX_HEADERS_MAILBOX) ||
+      typeof env.INBOX_HEADERS_MAILBOX !== 'string' || env.INBOX_HEADERS_MAILBOX.includes('\0') || encoder.encode(env.INBOX_HEADERS_MAILBOX).byteLength > 254 || !/^[^\s@]+@[^\s@]+$/.test(env.INBOX_HEADERS_MAILBOX) ||
       env.INBOX_HEADERS_MAILBOX !== env.INBOX_HEADERS_MAILBOX.trim().toLowerCase() ||
       !env.db || !env.inbox_security_db || env.db === env.inbox_security_db) return null;
   return {accountId:Number(env.INBOX_HEADERS_ACCOUNT_ID), mailbox:env.INBOX_HEADERS_MAILBOX, floor:Number(env.INBOX_HEADERS_MIN_AFTER)};
@@ -37,8 +37,8 @@ export async function inboxHeaders(request, env) {
     seen.add(key);
   }
   const after = url.searchParams.get('after');
-  const limit = url.searchParams.get('limit') ?? '50';
-  if (!integer(after) || Number(after) < cfg.floor || !integer(limit) || Number(limit) < 1 || Number(limit) > 100 ||
+  const limit = url.searchParams.get('limit') ?? '25';
+  if (!integer(after) || Number(after) < cfg.floor || limit !== '25' ||
       (seen.has('mailbox') && url.searchParams.get('mailbox') !== cfg.mailbox) ||
       url.search.slice(1) !== canonicalQuery(url.searchParams)) return fail(400, 'invalid_query');
   const timestamp = request.headers.get('X-Inbox-Timestamp');
@@ -74,9 +74,9 @@ export async function inboxHeaders(request, env) {
     for (const row of result.results) {
       if (emails.length === Number(limit)) { hasMore = true; break; }
       if (!Number.isSafeInteger(row.emailId) || row.emailId <= nextAfter) throw new Error('invalid_row');
-      if (row.status === 6 || row.isDel !== 0 || row.status !== 0) { blocked = true; hasMore = true; reason = row.status === 6 ? 'pending_record' : 'unavailable_record'; break; }
-      if (![row.sendEmail, row.messageId, row.inReplyTo].every(v => v === null || (typeof v === 'string' && v.length <= 2048))) { blocked = true; hasMore = true; reason = 'invalid_header'; break; }
-      emails.push({emailId:row.emailId, sendEmail:row.sendEmail ?? '', messageId:row.messageId ?? '', inReplyTo:row.inReplyTo ?? ''});
+      if (row.status === 6 || row.isDel !== 0 || row.status !== 0) { blocked = true; hasMore = false; reason = row.status === 6 ? 'pending_record' : 'unavailable_record'; break; }
+      if (![[row.sendEmail,254], [row.messageId,998], [row.inReplyTo,998]].every(([v,max]) => v === null || (typeof v === 'string' && !v.includes('\0') && encoder.encode(v).byteLength <= max))) { blocked = true; hasMore = false; reason = 'invalid_header'; break; }
+      emails.push({emailId:row.emailId, sendEmail:row.sendEmail, messageId:row.messageId, inReplyTo:row.inReplyTo});
       nextAfter = row.emailId;
     }
     return reply(200, {version:1, mailbox:cfg.mailbox, nextAfter, blocked, hasMore, emails}, blocked ? {'X-Inbox-Blocked-Reason':reason} : {});

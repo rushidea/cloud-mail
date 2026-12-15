@@ -1,10 +1,10 @@
 # 邮件头协议候选与交付边界
 
-状态：隔离实现；禁止作为已完成的生产兼容接入。GitHub 连接器可见私仓，但指定提交与工作树分支均返回 404，因此没有复制任何私仓内容；Mac 原工作树未改动。当前 v1 响应字段集合来自任务合同，字段类型尚未与真实 Harness schema 对照。必须先获得指定三个源文件或可读取的准确 ref，再独立建立 Harness 候选，将下列候选客户端行为接入原密文库调用点，并复核原有 schema。不能声称现有客户端已经有 nonce。
+状态：真实客户端源文件已在原计算机只读核实；实际客户端的独立私有副本已接入 v2 nonce。严格 v1 响应解析器未修改，双边合同测试通过。私仓源码、测试、业务标识与来源证据仅保留于公仓之外的私有交付，公仓只记录通用协议与合成验收。本地合同测试不等于完整 Harness 应用或端上验收。
 
 ## 认证版本 inbox-hmac-v2
 
-GET /api/integrations/inbox-headers，HTTPS，原始外部路径必须保留 /api；旧入口剥前缀之前处理。仅接受 after、limit、mailbox，各出现至多一次。after 必填，为不小于运行时起点的非负安全整数；limit 可省略（50），1..100。mailbox 可省略；指定时必须与服务器已规范化地址完全一致，无法切换账号。其他参数拒绝。
+GET /api/integrations/inbox-headers，HTTPS，原始外部路径必须保留 /api；旧入口剥前缀之前处理。仅接受 after、limit、mailbox，各出现至多一次。after 必填，为不小于运行时起点的非负安全整数；limit 可省略（25），指定时只能为 25，以满足 v1 固定页长合同。mailbox 可省略；指定时必须与服务器已规范化地址完全一致，无法切换账号。其他参数拒绝。
 
 规范查询：按 ASCII 参数名排序，键和值 RFC3986 编码（空格 %20，保留字符大写百分号编码），以 & 连接。请求原查询必须与规范串完全相等，拒绝重复键、非规范数字、换序与其他编码变体。
 
@@ -31,9 +31,9 @@ GET
 
 ## 只读游标及响应候选
 
-响应候选：version 数字 1，mailbox 字符串，nextAfter 安全整数，blocked/hasMore 布尔，emails 数组；每行只有 emailId 数字、sendEmail/messageId/inReplyTo 字符串。空关联 ID 用空串。仅一次 JSON.parse 并校验字段，严格保留引号、反斜线与转义换行，不 eval、不 unescape、不二次解析。上述类型必须经真实 Harness v1 schema 复核，当前状态 NOT_VERIFIED。
+响应合同：version 必须数字 1；mailbox 为绑定邮箱；nextAfter 为安全整数；blocked/hasMore 为布尔；emails 最多 25 行；每行只有 emailId（递增正安全整数）、sendEmail/messageId/inReplyTo（各为字符串或 null）。字节上限分别 254/998/998，禁止 NUL。null 原样保留。nextAfter 必须等于最后返回 ID；空页等于请求 after。hasMore 为 true 时必须非 blocked 且恰好 25 行。认证 v2 不改变响应 version=1。真实客户端采用致命 UTF-8 解码、单次 JSON.parse、160 KiB 大小限制和严格字段校验，不 eval、不 unescape、不二次解析。实际解析器已核实且保持原样。
 
-查询绑定私有配置的 account_id，校验账号当前正常、未删除且邮箱规范化后匹配配置；绝不从可伪造的 To 头判定隔离。只选 type=0，id ASC，limit+1 单次快照。先看到 SAVING 或不可见/异常行时停住，不越过；nextAfter 仅推进到最后已返回行。blocked=true 时响应头 X-Inbox-Blocked-Reason 提供 pending_record / unavailable_record / invalid_header 通用原因，响应不额外增加业务字段。hasMore=true 不意味着可以快速循环：blocked 时保留游标并退避，异常持续则告警人工核对，不能自动跳过。删除记录可能造成持续阻塞，这是宁可停住也不丢信的保守选择。
+查询绑定私有配置的 account_id，校验账号当前正常、未删除且邮箱规范化后匹配配置；绝不从可伪造的 To 头判定隔离。只选 type=0，id ASC，limit+1 单次快照。先看到 SAVING 或不可见/异常行时停住，不越过；nextAfter 仅推进到最后已返回行。blocked=true 时 hasMore=false，响应头 X-Inbox-Blocked-Reason 提供 pending_record / unavailable_record / invalid_header 通用原因，响应不额外增加业务字段。hasMore 仅指完整页后仍有记录；blocked 时推进至本页最后已返回行（空页不动），随后保留该水位并等待正常周期重试，异常持续则告警人工核对，不能自动跳过。删除记录可能造成持续阻塞，这是宁可停住也不丢信的保守选择。
 
 安全前提：原收件流程先原子分配自增 ID、SAVING 行随后完成；数据库读取使用 primary；不允许导入较小主键、事后改 account_id/type 或恢复已越过的历史行。常规新插入获得更大 ID。若后续上游改变这些前提，先停用并重审；只读游标不可能推断尚未分配 ID 的未来记录。外部 SMTP 到达时刻不用于游标。
 
@@ -41,7 +41,7 @@ GET
 
 ## 上线前动作与回退
 
-1. 获取 Harness 指定源码，匹配真实 v1 schema，在独立候选接入 v2 签名和随机 nonce；验证严格解析、失败不推进游标、blocked 退避。重新做双边合同测试。
+1. 已完成源码核对、真实请求副本接入、严格解析与安全游标的本地双边合同测试；后续需在完整 Harness 依赖/Node 组合下运行原应用测试、类型检查和真实密文库接入回归。当前只对相关真实模块做了隔离运行，不声称完整应用构建通过。
 2. 经专门授权后才创建无生产绑定的隔离候选预览，核对 D1/KV/R2/Secret 与生产全隔离，在端上完成登录、收件、附件、自动刷新和接口验收。本次端上预览未执行。
 3. 独立审查绑定准确提交，关闭 findings。另请 Peter 批准生产发布。
 4. 仅获批后只读确认用户选择的起始位置，核对是否有未完成的较小 ID；不默认从 0 扫真实邮箱。本轮 MIN_AFTER=0 仅用于合成投递实例。

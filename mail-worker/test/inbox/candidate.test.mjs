@@ -32,7 +32,7 @@ before(async()=>{
   const bridge=join(directory,'bridge.mjs');
   await build({stdin:{contents:`import real from '${new URL('../../src/index.js',import.meta.url).pathname}';export default {async fetch(req,env,ctx){if(new URL(req.url).pathname==='/__synthetic-delivery'){const body=await req.json();let rejected=false;await real.email({from:'sender@example.invalid',to:body.to,raw:new Blob([body.raw]).stream(),setReject(){rejected=true;},forward(){throw new Error('unexpected_outbound');}},env,ctx);return Response.json({rejected});}return real.fetch(req,env,ctx);}};`,resolveDir:process.cwd(),sourcefile:'bridge.js'},bundle:true,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],external:['node:*','cloudflare:*'],outfile:bridge,logLevel:'silent'});
   const worker = (name,bindings=config,extra={}) => ({name,modules:true,modulesRoot:directory,scriptPath:out,compatibilityDate:'2025-06-04',compatibilityFlags:['nodejs_compat'],bindings:{domain:['example.invalid'],...bindings},d1Databases:{db:'synthetic-mail',inbox_security_db:'synthetic-security'},kvNamespaces:['kv'],r2Buckets:['r2'],outboundService(){outbound++;return new Response('isolated_outbound_blocked',{status:502});},...extra});
-  mf = new Miniflare({workers:[worker('left'),worker('right'),worker('regression',{...config,INBOX_HEADERS_ACCOUNT_ID:'1',INBOX_HEADERS_MIN_AFTER:'0',admin:'target@example.invalid',password,jwt_secret:loginSecret},{scriptPath:bridge,d1Databases:{db:'synthetic-regression',inbox_security_db:'synthetic-security'},kvNamespaces:{kv:'synthetic-regression-kv'},r2Buckets:{r2:'synthetic-regression-r2'}}),worker('disabled',{}),worker('missing-security',config,{d1Databases:{db:'synthetic-mail'}})],log:new Log(LogLevel.NONE)});
+  mf = new Miniflare({cf:false,workers:[worker('left'),worker('right'),worker('regression',{...config,INBOX_HEADERS_ACCOUNT_ID:'1',INBOX_HEADERS_MIN_AFTER:'0',admin:'target@example.invalid',password,jwt_secret:loginSecret},{scriptPath:bridge,d1Databases:{db:'synthetic-regression',inbox_security_db:'synthetic-security'},kvNamespaces:{kv:'synthetic-regression-kv'},r2Buckets:{r2:'synthetic-regression-r2'}}),worker('disabled',{}),worker('missing-security',config,{d1Databases:{db:'synthetic-mail'}})],log:new Log(LogLevel.NONE)});
   left = adapt(await mf.getWorker('left')); right = adapt(await mf.getWorker('right'));
   const kv=await mf.getKVNamespace('kv','left');await kv.put('setting:',JSON.stringify({emailPrefixFilter:'',resendTokens:{}}));
   db = await mf.getD1Database('db','left'); security = await mf.getD1Database('inbox_security_db','left');
@@ -48,17 +48,17 @@ before(async()=>{
 after(async()=>{await mf?.dispose();rmSync(directory,{recursive:true,force:true});});
 test('actual Worker external path: two synthetic mailboxes, minimal schema, pending watermark, stable pages, unread unchanged',async()=>{
   const before = await db.prepare('SELECT * FROM email ORDER BY email_id').all();
-  let res = await request({limit:2}); assert.equal(res.status,200); assert.equal(res.headers.get('cache-control'),'no-store');assert.equal(res.headers.get('x-inbox-blocked-reason'),'pending_record');
+  let res = await request({limit:25}); assert.equal(res.status,200); assert.equal(res.headers.get('cache-control'),'no-store');assert.equal(res.headers.get('x-inbox-blocked-reason'),'pending_record');
   let data = parseHeadersResponse(await res.text());
-  assert.deepEqual(data.emails.map(x=>x.emailId),[11]); assert.equal(data.nextAfter,11); assert.equal(data.blocked,true); assert.equal(data.hasMore,true);
-  res = await request({after:11,limit:2}); data = parseHeadersResponse(await res.text()); assert.equal(data.nextAfter,11); assert.equal(data.emails.length,0);
+  assert.deepEqual(data.emails.map(x=>x.emailId),[11]); assert.equal(data.nextAfter,11); assert.equal(data.blocked,true); assert.equal(data.hasMore,false);
+  res = await request({after:11,limit:25}); data = parseHeadersResponse(await res.text()); assert.equal(data.nextAfter,11); assert.equal(data.emails.length,0);
   await db.prepare('UPDATE email SET status=0,is_del=0 WHERE email_id=13').run();
-  data = parseHeadersResponse(await (await request({after:11,limit:1})).text()); assert.deepEqual(data.emails.map(x=>x.emailId),[13]); assert.equal(data.hasMore,true);
-  data = parseHeadersResponse(await (await request({after:13,limit:1})).text()); assert.deepEqual(data.emails.map(x=>x.emailId),[14]); assert.equal(data.hasMore,true);
-  data = parseHeadersResponse(await (await request({after:14,limit:1})).text()); assert.deepEqual(data.emails.map(x=>x.emailId),[15]); assert.equal(data.hasMore,false);
-  assert.equal(data.emails[0].messageId,'<quote-"slash\\line\n@example.invalid>');
+  for (let id=100;id<=126;id++) await insert(id);
+  data = parseHeadersResponse(await (await request({after:11})).text()); assert.equal(data.emails.length,25); assert.equal(data.nextAfter,121); assert.equal(data.hasMore,true);
+  assert.equal(data.emails.find(row=>row.emailId===15).messageId,'<quote-"slash\\line\n@example.invalid>');
+  data = parseHeadersResponse(await (await request({after:121})).text()); assert.deepEqual(data.emails.map(x=>x.emailId),[122,123,124,125,126]); assert.equal(data.hasMore,false);
   const final = await db.prepare('SELECT * FROM email ORDER BY email_id').all();
-  assert.deepEqual(before.results.map(({status,is_del,...r})=>r),final.results.map(({status,is_del,...r})=>r));
+  assert.deepEqual(before.results.map(({status,is_del,...r})=>r),final.results.filter(r=>r.email_id<100).map(({status,is_del,...r})=>r));
 });
 test('default off, HTTPS, wrong method, floor, query canonicalization and account switching reject',async()=>{
   assert.equal((await request({},await mf.getWorker('disabled'))).status,404);
@@ -113,6 +113,11 @@ test('runtime account mapping mismatch, deleted records and invalid headers stop
   await insert(16,11,0,1);await insert(17);
   let res=await request({after:15});assert.equal(res.headers.get('x-inbox-blocked-reason'),'unavailable_record');let data=parseHeadersResponse(await res.text());assert.equal(data.nextAfter,15);assert.equal(data.emails.length,0);
   await db.prepare('UPDATE email SET is_del=0,send_email=? WHERE email_id=16').bind('a'.repeat(2049)).run();
+  // Byte limits must reject multibyte overflow even below the character limit.
+  await db.prepare('UPDATE email SET send_email=? WHERE email_id=16').bind('é'.repeat(128)).run();
+  let byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.headers.get('x-inbox-blocked-reason'),'invalid_header');
+  await db.prepare('UPDATE email SET send_email=? WHERE email_id=16').bind('bad\0value').run();
+  byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.headers.get('x-inbox-blocked-reason'),'invalid_header');
   res=await request({after:15});assert.equal(res.headers.get('x-inbox-blocked-reason'),'invalid_header');data=parseHeadersResponse(await res.text());assert.equal(data.nextAfter,15);
 });
 test('security failure closes, mailbox remains byte-equivalent, expiry cleanup retains boundary',async()=>{
@@ -156,8 +161,8 @@ test('old polling seconds and lifecycle remain functional with synthetic clock',
 
 test('independent HMAC vector binds exact external path, method, canonical query, nonce and seconds',async()=>{
   const nonce='synthetic_nonce_for_vector';const timestamp=1234567890;
-  const request=await signedRequest(secret,{after:10,limit:2,nonce,timestamp});
-  const plaintext=['inbox-hmac-v2','GET','/api/integrations/inbox-headers','after=10&limit=2',String(timestamp),nonce].join('\n');
+  const request=await signedRequest(secret,{after:10,limit:25,nonce,timestamp});
+  const plaintext=['inbox-hmac-v2','GET','/api/integrations/inbox-headers','after=10&limit=25',String(timestamp),nonce].join('\n');
   const expected=createHmac('sha256',Buffer.from(secret,'hex')).update(plaintext).digest('hex');
   assert(request.headers.get('X-Inbox-Signature')===expected,'independent HMAC vector mismatch');
 });

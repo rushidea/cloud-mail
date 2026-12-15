@@ -1,6 +1,6 @@
-// Standalone protocol candidate, NOT code copied from or verified against the private Harness.
+// Independent synthetic client for public tests. Actual Harness integration tests stay outside this repository.
 import { canonicalQuery, signingInput, AUTH_VERSION, EXTERNAL_PATH } from '../../src/integrations/inbox-headers.mjs';
-export async function signedRequest(secret, {after,limit=50,mailbox,nonce, timestamp=Math.floor(Date.now()/1000),origin='https://candidate.invalid'}={}) {
+export async function signedRequest(secret, {after,limit=25,mailbox,nonce, timestamp=Math.floor(Date.now()/1000),origin='https://candidate.invalid'}={}) {
   if (new URL(origin).protocol !== 'https:') throw new Error('https_required');
   const params = new URLSearchParams({after:String(after),limit:String(limit)});
   if (mailbox !== undefined) params.set('mailbox',mailbox);
@@ -15,12 +15,12 @@ export function parseHeadersResponse(text) {
   // One strict JSON parse; never eval, unescape or parse JSON a second time.
   const data = JSON.parse(text);
   const keys = (obj, list) => obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).sort().join() === list.sort().join();
-  if (!keys(data,['version','mailbox','nextAfter','blocked','hasMore','emails']) || data.version !== 1 || typeof data.mailbox !== 'string' || !Number.isSafeInteger(data.nextAfter) || data.nextAfter < 0 || typeof data.blocked !== 'boolean' || typeof data.hasMore !== 'boolean' || !Array.isArray(data.emails)) throw new Error('invalid_schema');
+  if (!keys(data,['version','mailbox','nextAfter','blocked','hasMore','emails']) || data.version !== 1 || typeof data.mailbox !== 'string' || !Number.isSafeInteger(data.nextAfter) || data.nextAfter < 0 || typeof data.blocked !== 'boolean' || typeof data.hasMore !== 'boolean' || !Array.isArray(data.emails) || data.emails.length > 25 || (data.hasMore && (data.blocked || data.emails.length !== 25))) throw new Error('invalid_schema');
   let last = -1;
   for (const row of data.emails) {
-    if (!keys(row,['emailId','sendEmail','messageId','inReplyTo']) || !Number.isSafeInteger(row.emailId) || row.emailId <= last || !['sendEmail','messageId','inReplyTo'].every(k=>typeof row[k] === 'string')) throw new Error('invalid_schema');
+    if (!keys(row,['emailId','sendEmail','messageId','inReplyTo']) || !Number.isSafeInteger(row.emailId) || row.emailId <= last || !['sendEmail','messageId','inReplyTo'].every(k=>(row[k] === null || typeof row[k] === 'string'))) throw new Error('invalid_schema');
     last = row.emailId;
   }
-  if (last > data.nextAfter) throw new Error('invalid_cursor');
+  if (data.emails.length && last !== data.nextAfter) throw new Error('invalid_cursor');
   return data;
 }
