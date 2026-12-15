@@ -213,6 +213,7 @@ test('private binding config injection uses placeholders, supports isolated inbo
   } finally {rmSync(generated,{force:true});}
 });
 test('multi-mailbox INBOX_HEADERS_MAILBOXES requires listed mailbox, enforces per-mailbox floor and isolates accounts',async()=>{
+  await security.exec(readFileSync(new URL('../../security-migrations/0001-inbox-nonce.sql',import.meta.url),'utf8').replace(/^--.*$/gm,'').replaceAll('\n',' '));
   assert.equal((await request({after:10},multi)).status,400);
   assert.equal((await request({after:10,mailbox:'stranger@example.invalid'},multi)).status,400);
   assert.equal((await request({after:9,mailbox:'target@example.invalid'},multi)).status,400);
