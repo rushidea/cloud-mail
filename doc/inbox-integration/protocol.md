@@ -33,7 +33,7 @@ GET
 
 响应合同：version 必须数字 1；mailbox 为绑定邮箱；nextAfter 为安全整数；blocked/hasMore 为布尔；emails 最多 25 行；每行只有 emailId（递增正安全整数）、sendEmail/messageId/inReplyTo（各为字符串或 null）。字节上限分别 254/998/998，禁止 NUL。null 原样保留。nextAfter 必须等于最后返回 ID；空页等于请求 after。hasMore 为 true 时必须非 blocked 且恰好 25 行。认证 v2 不改变响应 version=1。真实客户端采用致命 UTF-8 解码、单次 JSON.parse、160 KiB 大小限制和严格字段校验，不 eval、不 unescape、不二次解析。实际解析器已核实且保持原样。
 
-查询绑定私有配置的 account_id，校验账号当前正常、未删除且邮箱规范化后匹配配置；绝不从可伪造的 To 头判定隔离。只选 type=0，id ASC，limit+1 单次快照。先看到 SAVING 或不可见/异常行时停住，不越过；nextAfter 仅推进到最后已返回行。blocked=true 时 hasMore=false，响应头 X-Inbox-Blocked-Reason 提供 pending_record / unavailable_record / invalid_header 通用原因，响应不额外增加业务字段。hasMore 仅指完整页后仍有记录；blocked 时推进至本页最后已返回行（空页不动），随后保留该水位并等待正常周期重试，异常持续则告警人工核对，不能自动跳过。删除记录可能造成持续阻塞，这是宁可停住也不丢信的保守选择。
+查询绑定私有配置的 account_id，校验账号当前正常、未删除且邮箱规范化后匹配配置；绝不从可伪造的 To 头判定隔离。只选 type=0 且处于活跃收件（status=0 AND is_del=0）或正在落盘写入中（status=6）的记录，id ASC，limit+1 单次快照。先看到 in-flight SAVING（status=6）行时停住，不越过；nextAfter 仅推进到最后已返回行，blocked=true 且 hasMore=false，响应头 X-Inbox-Blocked-Reason 返回 pending_record，等待下次正常周期重试，若异常持续则由客户端显示阻塞告警供人工核对。已完成并由用户软删除的旧邮件（status=0 AND is_del!=0）及非收件记录（如 status=7）在 SQL 层直接跳过，不会阻塞后续邮件；外部超长或含 NUL 的异常邮件头字段在服务端清洗为 null（并通过响应头 X-Inbox-Sanitized-Headers 报告数量），严格维持 v1 六键响应与字节上限，避免异常外信造成永久游标死锁。
 
 安全前提：原收件流程先原子分配自增 ID、SAVING 行随后完成；数据库读取使用 primary；不允许导入较小主键、事后改 account_id/type 或恢复已越过的历史行。常规新插入获得更大 ID。若后续上游改变这些前提，先停用并重审；只读游标不可能推断尚未分配 ID 的未来记录。外部 SMTP 到达时刻不用于游标。
 
@@ -43,6 +43,6 @@ GET
 
 1. 已完成准确源码核对、真实请求接入、正式依赖/Node 下原项目类型检查与前端构建、受影响原测试、真实加密 Vault 重启回归及本地浏览器入口；独立复核本地范围 PASS。原始私有证据另包保留，不向公仓加入私有源码或业务信息。
 2. 经专门授权后才创建无生产绑定的隔离候选预览，核对 D1/KV/R2/Secret 与生产全隔离，在端上完成登录、收件、附件、自动刷新和接口验收。本次端上预览未执行。
-3. 独立审查绑定准确提交，关闭 findings。另请 Peter 批准生产发布。
+3. 独立审查绑定准确提交，关闭 findings。另请负责人批准生产发布。
 4. 仅获批后只读确认用户选择的起始位置，核对是否有未完成的较小 ID；不默认从 0 扫真实邮箱。本轮 MIN_AFTER=0 仅用于合成投递实例。
 5. 保留旧 Worker。故障先关开关；必要时回退 Worker，不回退邮箱数据库，不擅自改线上 Harness 或游标。

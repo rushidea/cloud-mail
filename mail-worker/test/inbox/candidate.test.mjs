@@ -107,18 +107,34 @@ test('sliding rate quota retains backdated requests for a full local window',asy
   const rows=await security.prepare('SELECT created_at,expires_at FROM inbox_nonce').all();assert(rows.results.every(r=>r.expires_at-r.created_at>=61));
   await security.exec('DELETE FROM inbox_nonce');
 });
-test('runtime account mapping mismatch, deleted records and invalid headers stop safely',async()=>{
+test('runtime account mapping mismatch closes, soft-deleted rows skip without deadlock, invalid headers sanitize safely, and SAVING still blocks',async()=>{
   await db.prepare("UPDATE account SET email='mismatch@example.invalid' WHERE account_id=11").run();assert.equal((await request()).status,503);
   await db.prepare("UPDATE account SET email='target@example.invalid' WHERE account_id=11").run();
-  await insert(16,11,0,1);await insert(17);
-  let res=await request({after:15});assert.equal(res.headers.get('x-inbox-blocked-reason'),'unavailable_record');let data=parseHeadersResponse(await res.text());assert.equal(data.nextAfter,15);assert.equal(data.emails.length,0);
+  // >25 consecutive soft-deleted rows must not stall or exhaust LIMIT
+  for (let id=16;id<=45;id++) await insert(id,11,0,1);
+  await insert(46);
+  let res=await request({after:15});assert.equal(res.status,200);assert.equal(res.headers.get('x-inbox-blocked-reason'),null);
+  let data=parseHeadersResponse(await res.text());assert.equal(data.blocked,false);assert.equal(data.emails[0].emailId,46);
+  assert.ok(data.emails.every(row=>row.emailId<16||row.emailId>45));
+
+  // Un-delete row 16 with multibyte UTF-8 overflow (256B > 254B) and NUL byte: field is sanitized to null, cursor still advances
   await db.prepare('UPDATE email SET is_del=0,send_email=? WHERE email_id=16').bind('a'.repeat(2049)).run();
-  // Byte limits must reject multibyte overflow even below the character limit.
   await db.prepare('UPDATE email SET send_email=? WHERE email_id=16').bind('é'.repeat(128)).run();
-  let byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.headers.get('x-inbox-blocked-reason'),'invalid_header');
+  let byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.status,200);assert.equal(byteLimitResponse.headers.get('x-inbox-sanitized-headers'),'1');assert.equal(byteLimitResponse.headers.get('x-inbox-blocked-reason'),null);
+  let sanitizedData=parseHeadersResponse(await byteLimitResponse.text());assert.equal(sanitizedData.blocked,false);assert.equal(sanitizedData.emails[0].emailId,16);assert.equal(sanitizedData.emails[0].sendEmail,null);assert.ok(sanitizedData.nextAfter>=46);
+
   await db.prepare('UPDATE email SET send_email=? WHERE email_id=16').bind('bad\0value').run();
-  byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.headers.get('x-inbox-blocked-reason'),'invalid_header');
-  res=await request({after:15});assert.equal(res.headers.get('x-inbox-blocked-reason'),'invalid_header');data=parseHeadersResponse(await res.text());assert.equal(data.nextAfter,15);
+  byteLimitResponse=await request({after:15});assert.equal(byteLimitResponse.status,200);assert.equal(byteLimitResponse.headers.get('x-inbox-sanitized-headers'),'1');
+  const rawBody=await byteLimitResponse.text();assert(!rawBody.includes('\0'));assert(!rawBody.includes('bad'));
+  sanitizedData=parseHeadersResponse(rawBody);assert.equal(sanitizedData.blocked,false);assert.equal(sanitizedData.emails[0].emailId,16);assert.equal(sanitizedData.emails[0].sendEmail,null);
+
+  // Clean up row 16 as soft-deleted again, and verify genuine in-flight SAVING row still blocks cursor safely
+  await db.prepare('UPDATE email SET is_del=1,send_email=? WHERE email_id=16').bind('sender@example.invalid').run();
+  await insert(47,11,6,1);await insert(48);
+  res=await request({after:45});assert.equal(res.status,200);assert.equal(res.headers.get('x-inbox-blocked-reason'),'pending_record');
+  data=parseHeadersResponse(await res.text());assert.equal(data.blocked,true);assert.equal(data.hasMore,false);assert.deepEqual(data.emails.map(x=>x.emailId),[46]);assert.equal(data.nextAfter,46);
+  await db.prepare('UPDATE email SET status=0,is_del=0 WHERE email_id=47').run();
+  res=await request({after:46});data=parseHeadersResponse(await res.text());assert.equal(data.blocked,false);assert.equal(data.emails[0].emailId,47);assert.equal(data.emails[1].emailId,48);
 });
 test('security failure closes, mailbox remains byte-equivalent, expiry cleanup retains boundary',async()=>{
   const baseline=await db.prepare('SELECT * FROM email ORDER BY email_id').all();

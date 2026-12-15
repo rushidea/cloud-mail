@@ -65,21 +65,36 @@ export async function inboxHeaders(request, env) {
     const db = env.db.withSession('first-primary');
     const account = await db.prepare('SELECT email FROM account WHERE account_id = ? AND is_del = 0 AND status = 0').bind(cfg.accountId).first();
     if (!account || account.email.trim().toLowerCase() !== cfg.mailbox) return fail(503, 'unavailable');
-    // Single query snapshot includes SAVING/deleted rows. Never scan past an unresolved row.
+    // Exclude completed soft-deleted and non-receive rows; block only on in-flight SAVING writes.
     const result = await db.prepare(`SELECT email_id AS emailId, send_email AS sendEmail,
       message_id AS messageId, in_reply_to AS inReplyTo, status, is_del AS isDel
-      FROM email WHERE account_id = ? AND type = 0 AND email_id > ? ORDER BY email_id ASC LIMIT ?`).bind(cfg.accountId, Number(after), Number(limit)+1).all();
+      FROM email WHERE account_id = ? AND type = 0 AND email_id > ?
+        AND (status = 6 OR (status = 0 AND is_del = 0))
+      ORDER BY email_id ASC LIMIT ?`).bind(cfg.accountId, Number(after), Number(limit)+1).all();
+    const validHeader = (v, max) => v === null || (typeof v === 'string' && !v.includes('\0') && encoder.encode(v).byteLength <= max);
     const emails = [];
-    let nextAfter = Number(after), blocked = false, hasMore = false, reason = '';
+    let nextAfter = Number(after), blocked = false, hasMore = false, reason = '', sanitizedCount = 0;
+    const cleanField = (v, max) => {
+      if (validHeader(v, max)) return v;
+      sanitizedCount++;
+      return null;
+    };
     for (const row of result.results) {
       if (emails.length === Number(limit)) { hasMore = true; break; }
       if (!Number.isSafeInteger(row.emailId) || row.emailId <= nextAfter) throw new Error('invalid_row');
-      if (row.status === 6 || row.isDel !== 0 || row.status !== 0) { blocked = true; hasMore = false; reason = row.status === 6 ? 'pending_record' : 'unavailable_record'; break; }
-      if (![[row.sendEmail,254], [row.messageId,998], [row.inReplyTo,998]].every(([v,max]) => v === null || (typeof v === 'string' && !v.includes('\0') && encoder.encode(v).byteLength <= max))) { blocked = true; hasMore = false; reason = 'invalid_header'; break; }
-      emails.push({emailId:row.emailId, sendEmail:row.sendEmail, messageId:row.messageId, inReplyTo:row.inReplyTo});
+      if (row.status === 6) { blocked = true; hasMore = false; reason = 'pending_record'; break; }
+      emails.push({
+        emailId: row.emailId,
+        sendEmail: cleanField(row.sendEmail, 254),
+        messageId: cleanField(row.messageId, 998),
+        inReplyTo: cleanField(row.inReplyTo, 998),
+      });
       nextAfter = row.emailId;
     }
-    return reply(200, {version:1, mailbox:cfg.mailbox, nextAfter, blocked, hasMore, emails}, blocked ? {'X-Inbox-Blocked-Reason':reason} : {});
+    const headers = {};
+    if (blocked) headers['X-Inbox-Blocked-Reason'] = reason;
+    if (sanitizedCount > 0) headers['X-Inbox-Sanitized-Headers'] = String(sanitizedCount);
+    return reply(200, {version:1, mailbox:cfg.mailbox, nextAfter, blocked, hasMore, emails}, headers);
   } catch {
     // Never return/log SQL errors, headers, signatures, mailbox contents or secrets.
     return fail(503, 'unavailable');

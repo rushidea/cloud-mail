@@ -18,7 +18,7 @@
 - 完整邮件行读取前后相同，unread 不改；邮箱无写入，安全元数据单独存储。
 - 16 个同 nonce 跨两个 Worker 并发仅 1 个成功；64 个不同 nonce 60 个成功、4 个限流；旧时间戳保留完整限流窗口。
 - 错签/缺头/过期/未来、方法/查询/nonce 篡改拒绝；认证失败不写安全存储；±60/61 秒刀口、安全存储故障关闭和到期清理。
-- SAVING 小 ID 阻塞，不跳过待入库行；blocked 必须 hasMore=false；完成后 25 行稳定分页，nextAfter 精确等于最后返回 ID，空页不变；异常/已删记录停住并报告通用原因。
+- SAVING 小 ID（status=6）阻塞，不跳过待入库行，报告 X-Inbox-Blocked-Reason: pending_record 且 blocked 必须 hasMore=false；完成后 25 行稳定分页，nextAfter 精确等于最后返回 ID，空页不变；连续 >25 封已软删除记录（status=0, is_del=1）在 SQL 层跳过、不阻塞新邮件；超长或含 NUL 的异常外部邮件头清洗为 null 并通过 X-Inbox-Sanitized-Headers 报告，不锁死游标。
 - 字段 UTF-8 字节限制 254/998/998、NUL 拒绝、null 保留、转义 JSON；旧秒数轮询生命周期、配置注入与缺参失败、脱敏及防覆盖检查。
 - Worker 完整打包/运行；前端 Vite/PWA 构建成功（frontend-build.txt，源码未改变，先前构建仍适用）；git diff --check 通过。
 
@@ -40,4 +40,4 @@
 
 尚未执行且确需专门授权：隔离 Cloudflare 预览与资源创建、真实 Email Routing、相应远端端上验收、真实邮箱起始位置查询、生产发布。本轮未创建云端资源、未启用线上 Harness/游标、未触碰现有凭据或生产流水线。没有声称全部无关测试或 Mac 桌面安装通过。
 
-唯一下一步：协调方决定是否申请无生产绑定的 Cloudflare 隔离预览授权；得到授权后完成真实 Email Routing 和端上验收，再另请 Peter 批准真实起点只读核对与发布。默认不从 0 扫真实邮箱。故障先关开关，必要时回退 Worker，不回退邮箱数据库。
+唯一下一步：协调方决定是否申请无生产绑定的 Cloudflare 隔离预览授权；得到授权后完成真实 Email Routing 和端上验收，再另请负责人批准真实起点只读核对与发布。默认不从 0 扫真实邮箱。故障先关开关，必要时回退 Worker，不回退邮箱数据库。
