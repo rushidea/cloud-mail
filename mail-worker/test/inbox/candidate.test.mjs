@@ -182,11 +182,32 @@ test('independent HMAC vector binds exact external path, method, canonical query
   const expected=createHmac('sha256',Buffer.from(secret,'hex')).update(plaintext).digest('hex');
   assert(request.headers.get('X-Inbox-Signature')===expected,'independent HMAC vector mismatch');
 });
-test('private binding config injection uses placeholders, missing values fails closed and removes stale output',()=>{
+test('private binding config injection uses placeholders, supports isolated inbox_security_db, fails closed and removes stale output',()=>{
   const workerRoot=new URL('../../',import.meta.url).pathname;const generated=join(workerRoot,'wrangler.generated.toml');
-  const env={...process.env,D1_DATABASE_NAME:'synthetic-inbox',D1_DATABASE_ID:['a'.repeat(8),'b'.repeat(4),'c'.repeat(4),'d'.repeat(4),'e'.repeat(12)].join('-'),KV_NAMESPACE_ID:'f'.repeat(32),R2_BUCKET_NAME:'synthetic-inbox'};
+  const baseEnv={...process.env,D1_DATABASE_NAME:'synthetic-inbox',D1_DATABASE_ID:['a'.repeat(8),'b'.repeat(4),'c'.repeat(4),'d'.repeat(4),'e'.repeat(12)].join('-'),KV_NAMESPACE_ID:'f'.repeat(32),R2_BUCKET_NAME:'synthetic-inbox'};
+  delete baseEnv.INBOX_SECURITY_D1_NAME;delete baseEnv.INBOX_SECURITY_D1_ID;
   try {
-    const ok=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env,encoding:'utf8'});assert.equal(ok.status,0);const config=readFileSync(generated,'utf8');assert(!config.includes('${'));for(const name of ['db','kv','r2'])assert(config.includes(`binding = "${name}"`));
-    delete env.D1_DATABASE_ID;const bad=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env,encoding:'utf8'});assert.equal(bad.status,1);assert(!existsSync(generated));assert(!bad.stderr.includes('synthetic-inbox'));
+    // 1. Default without INBOX_SECURITY_D1_*: succeeds with db/kv/r2 only
+    const ok=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:baseEnv,encoding:'utf8'});assert.equal(ok.status,0);
+    let config=readFileSync(generated,'utf8');assert(!config.includes('${'));for(const name of ['db','kv','r2'])assert(config.includes(`binding = "${name}"`));assert(!config.includes('inbox_security_db'));
+
+    // 2. Partial INBOX_SECURITY_D1_NAME missing ID -> fails closed and removes stale output
+    const partial=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:{...baseEnv,INBOX_SECURITY_D1_NAME:'synthetic-inbox-security'},encoding:'utf8'});
+    assert.equal(partial.status,1);assert(!existsSync(generated));assert(!partial.stderr.includes('synthetic-inbox'));
+
+    // 3. Reusing primary D1 ID or name for inbox_security_db -> fails closed
+    const dup=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:{...baseEnv,INBOX_SECURITY_D1_NAME:'synthetic-inbox-security',INBOX_SECURITY_D1_ID:baseEnv.D1_DATABASE_ID},encoding:'utf8'});
+    assert.equal(dup.status,1);assert(!existsSync(generated));
+
+    // 4. Distinct valid INBOX_SECURITY_D1_* -> emits isolated inbox_security_db binding
+    const secId=['1'.repeat(8),'2'.repeat(4),'3'.repeat(4),'4'.repeat(4),'5'.repeat(12)].join('-');
+    const withSec=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:{...baseEnv,INBOX_SECURITY_D1_NAME:'synthetic-inbox-security',INBOX_SECURITY_D1_ID:secId},encoding:'utf8'});
+    assert.equal(withSec.status,0,withSec.stderr);
+    config=readFileSync(generated,'utf8');assert(!config.includes('${'));
+    for(const name of ['db','inbox_security_db','kv','r2'])assert(config.includes(`binding = "${name}"`),name);
+    assert(config.includes('database_name = "synthetic-inbox-security"'));
+
+    // 5. Missing required primary variable -> fails closed without leaking input names
+    const missing={...baseEnv};delete missing.D1_DATABASE_ID;const bad=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:missing,encoding:'utf8'});assert.equal(bad.status,1);assert(!existsSync(generated));assert(!bad.stderr.includes('synthetic-inbox'));
   } finally {rmSync(generated,{force:true});}
 });

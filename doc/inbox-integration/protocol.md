@@ -25,7 +25,7 @@ GET
 
 ## 共享原子防重放
 
-新增 inbox_security_db：必须单独隔离的 D1 安全元数据数据库，不得绑定邮箱 db。迁移只包含 nonce hash、接收秒数、过期秒数及索引，不含邮箱信息。部署前须人工核对两个 binding 指向不同数据库；运行时对象不等检查不能替代数据库 ID 核对。本次仅在 Miniflare 创建内存隔离数据库，未创建云端资源。
+新增 inbox_security_db：必须单独隔离的 D1 安全元数据数据库，不得绑定邮箱 db。迁移只包含 nonce hash、接收秒数、过期秒数及索引，不含邮箱信息。可通过部署构建变量 INBOX_SECURITY_D1_NAME 与 INBOX_SECURITY_D1_ID 注入到 `mail-worker/scripts/render-deploy-config.mjs` 生成独立 `inbox_security_db` 绑定（脚本会在两库同名或同 ID 时直接失败退出）；部署前仍须人工核对两个 binding 指向不同数据库，运行时对象不等检查不能替代数据库 ID 核对。
 
 读使用 first-primary session；唯一主键和单条 INSERT..SELECT..ON CONFLICT..RETURNING 原子占用 nonce，并将同一全局凭据的滚动 60 秒窗口限制为最多 60 次。不是 KV 读后写，也不是进程内集合。过期时间=max(接收时间,签名时间)+61 秒，覆盖未来偏差和旧时间戳的完整限流窗口；清理只删 expires_at<=now。每个通过认证的请求驱动清理；无请求时到期行可暂存，下次认证请求清理。不使用定时任务或改已有 cron。元数据不可用即 503；占用冲突或限流统一 429，不返回 nonce/签名。请求通过后邮箱读取失败，nonce 仍被占用，客户端换新 nonce 重试。
 

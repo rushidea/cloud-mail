@@ -35,6 +35,28 @@ try {
     }
     config = config.replace(placeholder, JSON.stringify(value));
   }
+  const secName = process.env.INBOX_SECURITY_D1_NAME ?? '';
+  const secId = process.env.INBOX_SECURITY_D1_ID ?? '';
+  if (secName !== '' || secId !== '') {
+    if (!secName || secName !== secName.trim() || !variables.D1_DATABASE_NAME.test(secName)) {
+      throw new Error('Missing or invalid build variable: INBOX_SECURITY_D1_NAME');
+    }
+    if (!secId || secId !== secId.trim() || !variables.D1_DATABASE_ID.test(secId)) {
+      throw new Error('Missing or invalid build variable: INBOX_SECURITY_D1_ID');
+    }
+    if (
+      secId.toLowerCase() === process.env.D1_DATABASE_ID.toLowerCase()
+      || secName.toLowerCase() === process.env.D1_DATABASE_NAME.toLowerCase()
+    ) {
+      throw new Error('INBOX_SECURITY_D1 must be isolated from primary D1_DATABASE');
+    }
+    const securityBlock = `\n[[d1_databases]]\nbinding = "inbox_security_db"\ndatabase_name = ${JSON.stringify(secName)}\ndatabase_id = ${JSON.stringify(secId)}\n`;
+    const kvMarker = '\n[[kv_namespaces]]';
+    const kvIndex = config.indexOf(kvMarker);
+    config = kvIndex >= 0
+      ? config.slice(0, kvIndex) + securityBlock + config.slice(kvIndex)
+      : config + securityBlock;
+  }
   if (/\$\{[A-Z_][A-Z0-9_]*\}/.test(config)) {
     throw new Error('Unresolved template variables; complete environment setup before generation');
   }

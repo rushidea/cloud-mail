@@ -5,7 +5,7 @@
     "mail-vue/src/utils/mailbox-polling.js": "f4d434c43c06d6d8207e9dac695dec316ef33b54cae279dc8f01f9e89e3ca0a1",
     "mail-vue/src/views/email/index.vue": "f6974c9355d54f27d134eff258ce5db1194100ad2d2b0b75fb5078284eceb230",
     "mail-vue/src/views/sys-setting/index.vue": "ac821c6559779d3357d7fe52f4f42361d57a6cec76b115944d6084628c56cda5",
-    "mail-worker/scripts/render-deploy-config.mjs": "c169cc2a4fd7c05cb5074ecbe1fc0002b2596fdf75fee513fd60b1004f67e7cc",
+    "mail-worker/scripts/render-deploy-config.mjs": "a3e8cebe0f15cf0c2c84301dce96d0533aca6b3ec808f0797adcc8099bdfab73",
     "mail-worker/wrangler.toml": "47e2dd62c742ac84f5fe79d3b0bb66618552303fa5ffe7bc7d226fc8f3d7ffbb",
     "mail-worker/wrangler-action.toml": "95302da1c43092ee9ad7ddd8ec9045902a87108359ed6357e34c06108b72cbd5",
     "mail-worker/src/email/email.js": "d76685b61ac06039c8be92fc9b4f5c5070b1119eef4757323ed190ebc7021f12",
