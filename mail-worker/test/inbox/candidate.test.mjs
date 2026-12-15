@@ -15,7 +15,7 @@ const {Miniflare,Log,LogLevel} = wranglerRequire('miniflare');
 const {build} = wranglerRequire('esbuild');
 const directory = mkdtempSync(join(tmpdir(),'inbox-local-'));
 const secret = [...crypto.getRandomValues(new Uint8Array(32))].map(v=>v.toString(16).padStart(2,'0')).join('');
-let mf, db, security, left, right, regression, regressionDb, outbound=0;
+let mf, db, security, left, right, multi, regression, regressionDb, outbound=0;
 const loginSecret=crypto.randomUUID();const password=crypto.randomUUID();
 const adapt = worker => ({fetch(input,init){return typeof input === 'string' ? worker.fetch(input,init) : worker.fetch(input.url,{method:input.method,headers:Object.fromEntries(input.headers)});}});
 const config = {INBOX_HEADERS_ENABLED:'true',INBOX_HEADERS_ACCOUNT_ID:'11',INBOX_HEADERS_MAILBOX:'target@example.invalid',INBOX_HEADERS_MIN_AFTER:'10',INBOX_HEADERS_SECRET:secret};
@@ -32,8 +32,9 @@ before(async()=>{
   const bridge=join(directory,'bridge.mjs');
   await build({stdin:{contents:`import real from '${new URL('../../src/index.js',import.meta.url).pathname}';export default {async fetch(req,env,ctx){if(new URL(req.url).pathname==='/__synthetic-delivery'){const body=await req.json();let rejected=false;await real.email({from:'sender@example.invalid',to:body.to,raw:new Blob([body.raw]).stream(),setReject(){rejected=true;},forward(){throw new Error('unexpected_outbound');}},env,ctx);return Response.json({rejected});}return real.fetch(req,env,ctx);}};`,resolveDir:process.cwd(),sourcefile:'bridge.js'},bundle:true,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],external:['node:*','cloudflare:*'],outfile:bridge,logLevel:'silent'});
   const worker = (name,bindings=config,extra={}) => ({name,modules:true,modulesRoot:directory,scriptPath:out,compatibilityDate:'2025-06-04',compatibilityFlags:['nodejs_compat'],bindings:{domain:['example.invalid'],...bindings},d1Databases:{db:'synthetic-mail',inbox_security_db:'synthetic-security'},kvNamespaces:['kv'],r2Buckets:['r2'],outboundService(){outbound++;return new Response('isolated_outbound_blocked',{status:502});},...extra});
-  mf = new Miniflare({cf:false,workers:[worker('left'),worker('right'),worker('regression',{...config,INBOX_HEADERS_ACCOUNT_ID:'1',INBOX_HEADERS_MIN_AFTER:'0',admin:'target@example.invalid',password,jwt_secret:loginSecret},{scriptPath:bridge,d1Databases:{db:'synthetic-regression',inbox_security_db:'synthetic-security'},kvNamespaces:{kv:'synthetic-regression-kv'},r2Buckets:{r2:'synthetic-regression-r2'}}),worker('disabled',{}),worker('missing-security',config,{d1Databases:{db:'synthetic-mail'}})],log:new Log(LogLevel.NONE)});
-  left = adapt(await mf.getWorker('left')); right = adapt(await mf.getWorker('right'));
+  const multiConfig = {INBOX_HEADERS_ENABLED:'true',INBOX_HEADERS_SECRET:secret,INBOX_HEADERS_MAILBOXES:JSON.stringify([{accountId:11,mailbox:'target@example.invalid',minAfter:10},{accountId:22,mailbox:'other@example.invalid',minAfter:0}])};
+  mf = new Miniflare({cf:false,workers:[worker('left'),worker('right'),worker('multi',multiConfig),worker('regression',{...config,INBOX_HEADERS_ACCOUNT_ID:'1',INBOX_HEADERS_MIN_AFTER:'0',admin:'target@example.invalid',password,jwt_secret:loginSecret},{scriptPath:bridge,d1Databases:{db:'synthetic-regression',inbox_security_db:'synthetic-security'},kvNamespaces:{kv:'synthetic-regression-kv'},r2Buckets:{r2:'synthetic-regression-r2'}}),worker('disabled',{}),worker('missing-security',config,{d1Databases:{db:'synthetic-mail'}})],log:new Log(LogLevel.NONE)});
+  left = adapt(await mf.getWorker('left')); right = adapt(await mf.getWorker('right')); multi = adapt(await mf.getWorker('multi'));
   const kv=await mf.getKVNamespace('kv','left');await kv.put('setting:',JSON.stringify({emailPrefixFilter:'',resendTokens:{}}));
   db = await mf.getD1Database('db','left'); security = await mf.getD1Database('inbox_security_db','left');
   await db.exec('CREATE TABLE account (account_id INTEGER PRIMARY KEY, email TEXT, is_del INTEGER DEFAULT 0, status INTEGER DEFAULT 0); CREATE TABLE email (email_id INTEGER PRIMARY KEY AUTOINCREMENT,account_id INTEGER,type INTEGER,status INTEGER,is_del INTEGER,send_email TEXT,message_id TEXT,in_reply_to TEXT,to_email TEXT,unread INTEGER);');
@@ -210,4 +211,21 @@ test('private binding config injection uses placeholders, supports isolated inbo
     // 5. Missing required primary variable -> fails closed without leaking input names
     const missing={...baseEnv};delete missing.D1_DATABASE_ID;const bad=spawnSync(process.execPath,['scripts/render-deploy-config.mjs'],{cwd:workerRoot,env:missing,encoding:'utf8'});assert.equal(bad.status,1);assert(!existsSync(generated));assert(!bad.stderr.includes('synthetic-inbox'));
   } finally {rmSync(generated,{force:true});}
+});
+test('multi-mailbox INBOX_HEADERS_MAILBOXES requires listed mailbox, enforces per-mailbox floor and isolates accounts',async()=>{
+  assert.equal((await request({after:10},multi)).status,400);
+  assert.equal((await request({after:10,mailbox:'stranger@example.invalid'},multi)).status,400);
+  assert.equal((await request({after:9,mailbox:'target@example.invalid'},multi)).status,400);
+
+  const tRes=await request({after:10,mailbox:'target@example.invalid'},multi);
+  assert.equal(tRes.status,200);
+  const tData=parseHeadersResponse(await tRes.text());
+  assert.equal(tData.mailbox,'target@example.invalid');
+  assert.ok(tData.emails.every(row=>row.emailId!==12));
+
+  const oRes=await request({after:0,mailbox:'other@example.invalid'},multi);
+  assert.equal(oRes.status,200);
+  const oData=parseHeadersResponse(await oRes.text());
+  assert.equal(oData.mailbox,'other@example.invalid');
+  assert.deepEqual(oData.emails.map(row=>row.emailId),[12]);
 });

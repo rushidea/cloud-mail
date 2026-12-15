@@ -4,7 +4,7 @@
 
 ## 认证版本 inbox-hmac-v2
 
-GET /api/integrations/inbox-headers，HTTPS，原始外部路径必须保留 /api；旧入口剥前缀之前处理。仅接受 after、limit、mailbox，各出现至多一次。after 必填，为不小于运行时起点的非负安全整数；limit 可省略（25），指定时只能为 25，以满足 v1 固定页长合同。mailbox 可省略；指定时必须与服务器已规范化地址完全一致，无法切换账号。其他参数拒绝。
+GET /api/integrations/inbox-headers，HTTPS，原始外部路径必须保留 /api；旧入口剥前缀之前处理。仅接受 after、limit、mailbox，各出现至多一次。after 必填，为不小于对应邮箱运行时起点的非负安全整数；limit 可省略（25），指定时只能为 25，以满足 v1 固定页长合同。单邮箱配置时 mailbox 可省略（指定时必须匹配）；多邮箱白名单配置（`INBOX_HEADERS_MAILBOXES`）时 mailbox 必填且必须在白名单内，每个绑定严格按服务端 `account_id` 隔离，无法越权访问未授权账号。其他参数拒绝。
 
 规范查询：按 ASCII 参数名排序，键和值 RFC3986 编码（空格 %20，保留字符大写百分号编码），以 & 连接。请求原查询必须与规范串完全相等，拒绝重复键、非规范数字、换序与其他编码变体。
 
@@ -37,7 +37,7 @@ GET
 
 安全前提：原收件流程先原子分配自增 ID、SAVING 行随后完成；数据库读取使用 primary；不允许导入较小主键、事后改 account_id/type 或恢复已越过的历史行。常规新插入获得更大 ID。若后续上游改变这些前提，先停用并重审；只读游标不可能推断尚未分配 ID 的未来记录。外部 SMTP 到达时刻不用于游标。
 
-运行时私有键：INBOX_HEADERS_ENABLED（必须字符串 true，默认关闭）、INBOX_HEADERS_ACCOUNT_ID、INBOX_HEADERS_MAILBOX（trim+lowercase 后规范邮箱）、INBOX_HEADERS_MIN_AFTER（必填）、INBOX_HEADERS_SECRET。不得将真实值写进公仓配置或前端。部署模板保持原样，未注入新真实绑定。错误无 SQL/数据详情，全部响应 no-store；接口不写邮件、不改已读、不触发出站，不使用登录密钥或 Webhook 密钥。按凭据限流发生在认证后，未认证流量仍需要入口平台的基础抗滥用能力；本轮不改线上安全设置。
+运行时私有键：INBOX_HEADERS_ENABLED（必须字符串 true，默认关闭）、INBOX_HEADERS_SECRET，以及多邮箱 JSON 白名单 `INBOX_HEADERS_MAILBOXES`（1..20 条 `{ accountId, mailbox, minAfter }`，不可重复 `accountId` 或 `mailbox`；亦向下兼容单邮箱键 INBOX_HEADERS_ACCOUNT_ID / INBOX_HEADERS_MAILBOX / INBOX_HEADERS_MIN_AFTER）。不得将真实值写进公仓配置或前端。部署模板保持原样，未注入新真实绑定。错误无 SQL/数据详情，全部响应 no-store；接口不写邮件、不改已读、不触发出站，不使用登录密钥或 Webhook 密钥。按凭据限流发生在认证后，未认证流量仍需要入口平台的基础抗滥用能力；本轮不改线上安全设置。
 
 ## 上线前动作与回退
 

@@ -15,13 +15,37 @@ function reply(status, value, headers = {}) {
   return Response.json(value, {status, headers:{'Cache-Control':'no-store', 'Pragma':'no-cache', 'X-Content-Type-Options':'nosniff', ...headers}});
 }
 const fail = (status, code) => reply(status, {error:code});
+function validMailbox(mailbox) {
+  return typeof mailbox === 'string' && !mailbox.includes('\0') && encoder.encode(mailbox).byteLength <= 254 &&
+    /^[^\s@]+@[^\s@]+$/.test(mailbox) && mailbox === mailbox.trim().toLowerCase();
+}
+function validInt(value, min = 0) {
+  const s = typeof value === 'number' ? String(value) : value;
+  return integer(s) && Number(s) >= min;
+}
 function config(env) {
+  if (!/^[a-f0-9]{64}$/.test(env.INBOX_HEADERS_SECRET || '') || !env.db || !env.inbox_security_db || env.db === env.inbox_security_db) return null;
+  if (typeof env.INBOX_HEADERS_MAILBOXES === 'string' && env.INBOX_HEADERS_MAILBOXES.trim() !== '') {
+    try {
+      const parsed = JSON.parse(env.INBOX_HEADERS_MAILBOXES);
+      if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 20) return null;
+      const entries = new Map(), seenIds = new Set();
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object' || !validInt(item.accountId, 1) || !validInt(item.minAfter, 0) || !validMailbox(item.mailbox)) return null;
+        const accountId = Number(item.accountId), floor = Number(item.minAfter);
+        if (entries.has(item.mailbox) || seenIds.has(accountId)) return null;
+        seenIds.add(accountId);
+        entries.set(item.mailbox, { accountId, mailbox: item.mailbox, floor });
+      }
+      return { entries, defaultEntry: entries.size === 1 ? entries.values().next().value : null };
+    } catch {
+      return null;
+    }
+  }
   if (!integer(env.INBOX_HEADERS_ACCOUNT_ID) || Number(env.INBOX_HEADERS_ACCOUNT_ID) < 1 ||
-      !integer(env.INBOX_HEADERS_MIN_AFTER) || !/^[a-f0-9]{64}$/.test(env.INBOX_HEADERS_SECRET || '') ||
-      typeof env.INBOX_HEADERS_MAILBOX !== 'string' || env.INBOX_HEADERS_MAILBOX.includes('\0') || encoder.encode(env.INBOX_HEADERS_MAILBOX).byteLength > 254 || !/^[^\s@]+@[^\s@]+$/.test(env.INBOX_HEADERS_MAILBOX) ||
-      env.INBOX_HEADERS_MAILBOX !== env.INBOX_HEADERS_MAILBOX.trim().toLowerCase() ||
-      !env.db || !env.inbox_security_db || env.db === env.inbox_security_db) return null;
-  return {accountId:Number(env.INBOX_HEADERS_ACCOUNT_ID), mailbox:env.INBOX_HEADERS_MAILBOX, floor:Number(env.INBOX_HEADERS_MIN_AFTER)};
+      !integer(env.INBOX_HEADERS_MIN_AFTER) || !validMailbox(env.INBOX_HEADERS_MAILBOX)) return null;
+  const single = {accountId:Number(env.INBOX_HEADERS_ACCOUNT_ID), mailbox:env.INBOX_HEADERS_MAILBOX, floor:Number(env.INBOX_HEADERS_MIN_AFTER)};
+  return { entries: new Map([[single.mailbox, single]]), defaultEntry: single };
 }
 export async function inboxHeaders(request, env) {
   const url = new URL(request.url);
@@ -38,8 +62,8 @@ export async function inboxHeaders(request, env) {
   }
   const after = url.searchParams.get('after');
   const limit = url.searchParams.get('limit') ?? '25';
-  if (!integer(after) || Number(after) < cfg.floor || limit !== '25' ||
-      (seen.has('mailbox') && url.searchParams.get('mailbox') !== cfg.mailbox) ||
+  const entry = seen.has('mailbox') ? cfg.entries.get(url.searchParams.get('mailbox')) : cfg.defaultEntry;
+  if (!integer(after) || !entry || Number(after) < entry.floor || limit !== '25' ||
       url.search.slice(1) !== canonicalQuery(url.searchParams)) return fail(400, 'invalid_query');
   const timestamp = request.headers.get('X-Inbox-Timestamp');
   const signature = request.headers.get('X-Inbox-Signature');
@@ -63,14 +87,14 @@ export async function inboxHeaders(request, env) {
       ON CONFLICT(nonce_hash) DO NOTHING RETURNING nonce_hash`).bind(digest, now, Math.max(now,Number(timestamp))+WINDOW_SECONDS+1, now-60).first();
     if (!claim) return fail(429, 'replay_or_rate_limited');
     const db = env.db.withSession('first-primary');
-    const account = await db.prepare('SELECT email FROM account WHERE account_id = ? AND is_del = 0 AND status = 0').bind(cfg.accountId).first();
-    if (!account || account.email.trim().toLowerCase() !== cfg.mailbox) return fail(503, 'unavailable');
+    const account = await db.prepare('SELECT email FROM account WHERE account_id = ? AND is_del = 0 AND status = 0').bind(entry.accountId).first();
+    if (!account || account.email.trim().toLowerCase() !== entry.mailbox) return fail(503, 'unavailable');
     // Exclude completed soft-deleted and non-receive rows; block only on in-flight SAVING writes.
     const result = await db.prepare(`SELECT email_id AS emailId, send_email AS sendEmail,
       message_id AS messageId, in_reply_to AS inReplyTo, status, is_del AS isDel
       FROM email WHERE account_id = ? AND type = 0 AND email_id > ?
         AND (status = 6 OR (status = 0 AND is_del = 0))
-      ORDER BY email_id ASC LIMIT ?`).bind(cfg.accountId, Number(after), Number(limit)+1).all();
+      ORDER BY email_id ASC LIMIT ?`).bind(entry.accountId, Number(after), Number(limit)+1).all();
     const validHeader = (v, max) => v === null || (typeof v === 'string' && !v.includes('\0') && encoder.encode(v).byteLength <= max);
     const emails = [];
     let nextAfter = Number(after), blocked = false, hasMore = false, reason = '', sanitizedCount = 0;
@@ -94,7 +118,7 @@ export async function inboxHeaders(request, env) {
     const headers = {};
     if (blocked) headers['X-Inbox-Blocked-Reason'] = reason;
     if (sanitizedCount > 0) headers['X-Inbox-Sanitized-Headers'] = String(sanitizedCount);
-    return reply(200, {version:1, mailbox:cfg.mailbox, nextAfter, blocked, hasMore, emails}, headers);
+    return reply(200, {version:1, mailbox:entry.mailbox, nextAfter, blocked, hasMore, emails}, headers);
   } catch {
     // Never return/log SQL errors, headers, signatures, mailbox contents or secrets.
     return fail(503, 'unavailable');
