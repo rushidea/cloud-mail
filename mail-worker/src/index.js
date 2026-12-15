@@ -1,3 +1,4 @@
+import { inboxHeaders } from './integrations/inbox-headers.mjs';
 import app from './hono/webs';
 import { email } from './email/email';
 import userService from './service/user-service';
@@ -13,6 +14,10 @@ export default {
 	 async fetch(req, env, ctx) {
 
 		const url = new URL(req.url)
+
+		// Signatures bind the external /api path before the legacy router strips it.
+		const integration = await inboxHeaders(req, env);
+		if (integration) return integration;
 
 		// WebSocket：浏览器连 /realtime，转到 MailHub Durable Object
 		if (url.pathname === '/realtime') {

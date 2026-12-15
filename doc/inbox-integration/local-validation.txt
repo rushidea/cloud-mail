@@ -1,0 +1,24 @@
+PASS customization locks, bindings, defaults and added-source redaction
+sql skip:D1_ERROR: no such column: "auto_refresh_time" at offset 34: SQLITE_ERROR
+✔ actual Worker external path: two synthetic mailboxes, minimal schema, pending watermark, stable pages, unread unchanged (7492.743137ms)
+✔ default off, HTTPS, wrong method, floor, query canonicalization and account switching reject (28.12158ms)
+✔ authentication rejects missing, malformed, expired, future, tampered path/query/version/nonce/signature without storage writes (30.526739ms)
+✔ shared D1 unique claim: concurrent identical nonce across two worker isolates accepts exactly once (47.811378ms)
+✔ actual email handler simulated delivery, successful login and authenticated inbox, attachment, integration read-only (83.28603ms)
+✔ sliding rate quota retains backdated requests for a full local window (192.712637ms)
+✔ runtime account mapping mismatch, deleted records and invalid headers stop safely (50.259055ms)
+✔ security failure closes, mailbox remains byte-equivalent, expiry cleanup retains boundary (47.245238ms)
+✔ deterministic timestamp knife edge, storage failure and strict escaped JSON parsing (5.326338ms)
+Authentication has expired. Please sign in again
+✔ existing attachment route serves local R2; legacy protected mail route still requires authentication (17.680986ms)
+✔ old polling seconds and lifecycle remain functional with synthetic clock (2.195866ms)
+✔ independent HMAC vector binds exact external path, method, canonical query, nonce and seconds (1.208062ms)
+✔ private binding config injection uses placeholders, missing values fails closed and removes stale output (129.351462ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8532.961944

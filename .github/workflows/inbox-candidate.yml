@@ -2,7 +2,7 @@ name: Isolated inbox candidate
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['mail-worker/**', 'scripts/**', 'doc/inbox-integration/**', '.github/workflows/inbox-candidate.yml']
+    paths: ['mail-vue/**', 'mail-worker/**', 'scripts/**', 'doc/inbox-integration/**', '.github/workflows/inbox-candidate.yml']
 permissions:
   contents: read
 jobs:
@@ -18,3 +18,7 @@ jobs:
       - run: node scripts/check-customizations.mjs
       - run: corepack enable && pnpm --dir mail-worker install --frozen-lockfile --ignore-scripts
       - run: node scripts/validate-inbox-candidate.mjs
+      - run: pnpm --dir mail-vue install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir mail-vue run build
+        env:
+          VITE_OUT_DIR: dist
