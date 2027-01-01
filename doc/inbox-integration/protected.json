@@ -1,0 +1,16 @@
+{
+  "baseline": "bf2863fa097d587dc08dfd01dfb181cded970d8e",
+  "upstream": "b07389357188a9790e25a51b7f72178457a89d2b",
+  "files": {
+    "mail-vue/src/utils/mailbox-polling.js": "f4d434c43c06d6d8207e9dac695dec316ef33b54cae279dc8f01f9e89e3ca0a1",
+    "mail-vue/src/views/email/index.vue": "9f5ad171a583975791623f5f6fe6b15fed370af1f979467badd76f0061ccb2cc",
+    "mail-vue/src/views/sys-setting/index.vue": "0db97cf9777d69955c702d48763f17329154e6cf8112c38db837437e0b6e4d93",
+    "mail-worker/scripts/render-deploy-config.mjs": "a3e8cebe0f15cf0c2c84301dce96d0533aca6b3ec808f0797adcc8099bdfab73",
+    "mail-worker/wrangler.toml": "e64c2c4945423b1d687ded889f6524e48b310f54b49bfbc843c3e8e7c3195ed9",
+    "mail-worker/wrangler-action.toml": "2d803fcead421a37bb396667d540585e97dd04cb50a850ad0b4453904aa2da5d",
+    "mail-worker/src/email/email.js": "c2f8d758f1b13f13b4475a80d662b0cb8b723dde65b13c25c3bac4fc8f18e7db",
+    "mail-worker/src/security/security.js": "71cdde71fea6b4f352f7e75baf2943b2197ac7d9729f40a4ff719248a6f69b06",
+    "mail-worker/src/api/email-api.js": "187e7e41f247b177f917aa322b7b215c05eefcf601598174bb162e9e56599f7c",
+    "mail-worker/src/api/r2-api.js": "b505f965e8c51d0270f98017dc876404619a8884b4e68f80695eeec71d35f6b0"
+  }
+}
