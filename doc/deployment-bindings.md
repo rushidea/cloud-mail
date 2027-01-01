@@ -16,6 +16,12 @@ Configure all four variables for the intended deployment environment:
 - `KV_NAMESPACE_ID`: the existing KV namespace ID.
 - `R2_BUCKET_NAME`: the existing R2 bucket name.
 
+Optional isolated D1 binding for read-only inbox-header anti-replay/rate metadata:
+
+- `INBOX_SECURITY_D1_NAME`: dedicated D1 database name (must differ from `D1_DATABASE_NAME`).
+- `INBOX_SECURITY_D1_ID`: dedicated D1 database UUID (must differ from `D1_DATABASE_ID`).
+- When either `INBOX_SECURITY_D1_*` variable is provided, both are required and the generator appends a separate `inbox_security_db` binding block while failing closed if either matches the primary `db`. Leave both unset to keep the default `db`, `kv`, `r2` bindings only.
+
 Use Cloudflare **Settings > Builds > Variables and secrets**, with the secret type
 to mask values in build logs. These are build inputs, not the Worker's runtime
 variables. Do not create new credentials or change existing access permissions
