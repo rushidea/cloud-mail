@@ -13,13 +13,15 @@
                  :time-sort="params.timeSort"
                  :item-height="65"
                  @jump="jumpContent"
-                   @right-search="rightSearch"
-                 :highlight-text="allEmailStore.searchParams.text"
+                 @right-search="rightSearch"
+                 :search-params="allEmailStore.searchParams"
                  :type="'all-email'"
 
     >
       <template #first>
-        <Icon class="icon" icon="fluent:broom-sparkle-16-regular" width="22" height="22" @click="openBathDelete"/>
+        <ActionTip :label="t('clearEmail')">
+          <Icon class="icon" icon="fluent:broom-sparkle-16-regular" width="22" height="22" @click="openBathDelete"/>
+        </ActionTip>
       </template>
     </emailScroll>
     <el-dialog v-model="showBathDelete" :title="$t('clearEmail')" width="335"
@@ -51,6 +53,8 @@
 </template>
 
 <script setup>
+import ActionTip from '@/components/email-scroll/action-tip.vue'
+import {trimMailSearch} from '@/utils/mail-search.js'
 import {starAdd, starCancel} from "@/request/star.js";
 import emailScroll from "@/components/email-scroll/index.vue"
 import {defineOptions, reactive, ref, watch} from "vue";
@@ -165,9 +169,9 @@ function batchDelete() {
 }
 
 function rightSearch(type, value) {
-  const typeMap = {name: 'sender', user: 'user', account: 'account'}
+  const typeMap = {name: 'sender', user: 'user', account: 'account', subject: 'subject'}
   allEmailStore.setSearchParams({
-    text: value || '',
+    text: trimMailSearch(value),
     type: typeMap[type] || 'subject',
     startDate: '',
     endDate: '',
@@ -175,7 +179,7 @@ function rightSearch(type, value) {
 }
 
 function jumpContent(email) {
-  emailStore.contentData.email = emailStore.toContentEmail(email)
+  emailStore.contentData.email = { ...email }
   emailStore.contentData.delType = 'physics'
   emailStore.contentData.showStar = false
   emailStore.contentData.showReply = false
@@ -185,17 +189,16 @@ function jumpContent(email) {
 
 function getEmailList(emailId, size) {
   const search = allEmailStore.searchParams
-  return emailStore.fetchList(full => allEmailList({
+  return allEmailList({
     emailId,
     size,
-    full,
     timeSort: params.timeSort,
     type: search.status || 'all',
     text: search.text,
     searchType: search.type,
     startDate: search.startDate,
     endDate: search.endDate,
-  }))
+  })
 }
 
 // 按当前列表最新 id 拉取之后的新邮件并插入。
@@ -227,8 +230,6 @@ async function pullLatest() {
     if (params.timeSort !== curTimeSort || allEmailStore.searchParams.status !== curStatus) {
       return
     }
-
-    emailStore.applyFullList(list)
 
     for (let email of list) {
       sysEmailScroll.value.addItem(email)
